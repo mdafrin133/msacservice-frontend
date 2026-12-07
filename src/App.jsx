@@ -677,20 +677,44 @@ function BookingTab({ preselectedService, onBookingCreated }) {
 function ComplaintsTab({ onComplaintCreated }) {
   const [compData, setCompData] = useState({ customerName: '', mobile: '', bookingRef: '', description: '' });
   const [submittedId, setSubmittedId] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [whatsAppUrl, setWhatsAppUrl] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const cmpId = `CMP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
-    onComplaintCreated({ ...compData, id: cmpId, status: 'Open', createdAt: new Date().toISOString() });
-    setSubmittedId(cmpId);
+    setErrorMsg('');
+    setIsSubmitting(true);
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/complaints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(compData)
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.error || 'Could not save your complaint.');
+      const complaint = data.complaint;
+      onComplaintCreated(complaint);
+      setSubmittedId(complaint.id || complaint._id);
+      const message = `New MSacservice Complaint\\nReference: ${complaint.id || complaint._id}\\nName: ${compData.customerName}\\nMobile: ${compData.mobile}\\nBooking Reference: ${compData.bookingRef || 'Not provided'}\\nComplaint: ${compData.description}`;
+      const url = `https://wa.me/${OWNER_PHONE.replace(/\\D/g, '')}?text=${encodeURIComponent(message)}`;
+      setWhatsAppUrl(url);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      setErrorMsg(error.message || 'Could not connect to the server. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   if (submittedId) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
         <CheckCircle className="w-12 h-12 text-cyan-400 mx-auto" />
-        <h3 className="text-2xl font-bold text-white">Complaint Registered</h3>
+        <h3 className="text-2xl font-bold text-white">Complaint Saved Successfully</h3>
         <p className="text-slate-400 text-sm">Reference ID: <strong className="text-cyan-400 font-mono">{submittedId}</strong></p>
+        <p className="text-slate-400 text-sm">Your complaint is saved. WhatsApp has opened with the details ready. Please press <strong className="text-white">Send</strong> in WhatsApp.</p>
+        {whatsAppUrl && <a href={whatsAppUrl} target="_blank" rel="noreferrer" className="inline-block px-5 py-3 rounded-xl bg-emerald-600 text-white font-bold">Open WhatsApp</a>}
       </div>
     );
   }
@@ -699,16 +723,18 @@ function ComplaintsTab({ onComplaintCreated }) {
     <div className="max-w-2xl mx-auto px-4 py-12 space-y-6">
       <h2 className="text-3xl font-extrabold text-white text-center">Customer Support & Complaints</h2>
       <form onSubmit={handleSubmit} className="bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-4">
+        {errorMsg && <p className="p-3 rounded-lg bg-rose-500/10 text-rose-300 text-sm">{errorMsg}</p>}
         <input type="text" required placeholder="Full Name *" value={compData.customerName} onChange={e => setCompData({ ...compData, customerName: e.target.value })} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white" />
         <input type="tel" required maxLength={10} placeholder="Mobile Number *" value={compData.mobile} onChange={e => setCompData({ ...compData, mobile: e.target.value.replace(/\D/g, '') })} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white" />
+        <input type="text" placeholder="Booking Reference (optional)" value={compData.bookingRef} onChange={e => setCompData({ ...compData, bookingRef: e.target.value.trim() })} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white" />
         <textarea required rows={4} placeholder="Complaint Description *" value={compData.description} onChange={e => setCompData({ ...compData, description: e.target.value })} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white text-sm" />
-        <button type="submit" className="w-full py-3.5 rounded-xl bg-amber-500 text-slate-950 font-bold">Submit Complaint</button>
+        <button type="submit" disabled={isSubmitting} className="w-full py-3.5 rounded-xl bg-amber-500 text-slate-950 font-bold disabled:opacity-60">{isSubmitting ? 'Saving Complaint...' : 'Submit Complaint'}</button>
       </form>
     </div>
   );
 }
 
-function OwnerDashboardTab({ bookings, setBookings, complaints, setIsLoggedIn, isLoggedIn }) {
+function OwnerDashboardTab({ bookings, setBookings, complaints, setComplaints, setIsLoggedIn, isLoggedIn }) {
   const [step, setStep] = useState(1);
   const [email, setEmail] = useState(OWNER_EMAIL);
   const [password, setPassword] = useState('');
@@ -727,12 +753,14 @@ function OwnerDashboardTab({ bookings, setBookings, complaints, setIsLoggedIn, i
     if (isLoggedIn) {
       fetch(`${BACKEND_URL}/api/bookings`, { credentials: 'include' })
         .then(res => res.json())
-        .then(data => {
-          if (data.success) setBookings(data.bookings);
-        })
+        .then(data => { if (data.success) setBookings(data.bookings); })
+        .catch(() => {});
+      fetch(`${BACKEND_URL}/api/complaints`, { credentials: 'include' })
+        .then(res => res.json())
+        .then(data => { if (data.success) setComplaints(data.complaints); })
         .catch(() => {});
     }
-  }, [isLoggedIn, setBookings]);
+  }, [isLoggedIn, setBookings, setComplaints]);
 
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
@@ -785,6 +813,22 @@ function OwnerDashboardTab({ bookings, setBookings, complaints, setIsLoggedIn, i
     setStep(1);
     setPassword('');
     setOtpInput('');
+  };
+
+  const updateComplaintStatus = async (id, newStatus) => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/complaints/${id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ status: newStatus })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Update failed');
+      setComplaints(prev => prev.map(c => (c.id || c._id) === id ? { ...c, status: newStatus } : c));
+    } catch (error) {
+      alert(error.message || 'Failed to update complaint status.');
+    }
   };
 
   const updateBookingStatus = async (id, newStatus) => {
@@ -840,6 +884,33 @@ function OwnerDashboardTab({ bookings, setBookings, complaints, setIsLoggedIn, i
           <LogOut className="w-4 h-4" />
           <span>Logout</span>
         </button>
+      </div>
+
+      <div className="space-y-4">
+        <h3 className="text-xl font-bold text-white flex items-center space-x-2">
+          <AlertTriangle className="w-5 h-5 text-amber-400" />
+          <span>Customer Complaints ({complaints.length})</span>
+        </h3>
+        {complaints.length === 0 ? (
+          <div className="bg-slate-800/60 border border-slate-700 rounded-2xl p-8 text-center text-slate-400">No customer complaints yet</div>
+        ) : (
+          <div className="overflow-x-auto bg-slate-800 border border-slate-700 rounded-2xl shadow-xl">
+            <table className="w-full text-left border-collapse">
+              <thead><tr className="border-b border-slate-700 text-xs font-bold uppercase text-slate-400 bg-slate-900/50"><th className="p-4">Reference</th><th className="p-4">Customer</th><th className="p-4">Complaint</th><th className="p-4">Status</th></tr></thead>
+              <tbody className="divide-y divide-slate-700 text-sm text-slate-300">
+                {complaints.map(c => {
+                  const complaintId = c.id || c._id;
+                  return <tr key={complaintId}>
+                    <td className="p-4 font-mono text-amber-400">{complaintId}</td>
+                    <td className="p-4"><p className="font-bold text-white">{c.customerName}</p><p className="text-xs text-slate-400">{c.mobile}</p>{c.bookingRef && <p className="text-xs text-slate-500">Booking: {c.bookingRef}</p>}</td>
+                    <td className="p-4 whitespace-pre-wrap">{c.description}</td>
+                    <td className="p-4"><select value={c.status || 'Open'} onChange={e => updateComplaintStatus(complaintId, e.target.value)} className="bg-slate-900 text-xs font-bold text-white rounded p-1 border border-slate-700"><option value="Open">Open</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select></td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="space-y-4">
